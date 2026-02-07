@@ -1,0 +1,176 @@
+---
+- name: Update apt package cache
+  apt:
+    update_cache: yes
+    cache_valid_time: 3600
+  become: yes
+
+- name: Install Glances packages
+  apt:
+    name: "{{ glances_packages }}"
+    state: present
+  become: yes
+
+- name: Install python3-venv for virtual environment support
+  apt:
+    name: python3-venv
+    state: present
+  become: yes
+  when: glances_install_method in ['pip', 'both'] and not (pi_zero_optimized | default(false))
+
+- name: Try installing Glances via pip3 with virtual environment
+  block:
+    - name: Create virtual environment for Glances
+      command: python3 -m venv /opt/glances-venv
+      args:
+        creates: /opt/glances-venv
+      become: yes
+      
+    - name: Install Glances with web dependencies in virtual environment
+      pip:
+        name: 
+          - glances[web]
+          - fastapi
+          - uvicorn
+          - jinja2
+        virtualenv: /opt/glances-venv
+        state: latest
+      become: yes
+      
+    - name: Create symlink for Glances binary
+      file:
+        src: /opt/glances-venv/bin/glances
+        dest: /usr/local/bin/glances
+        state: link
+      become: yes
+      
+  rescue:
+    - name: Fallback - Install Glances via pip3 with --break-system-packages
+      pip:
+        name: glances
+        executable: pip3
+        state: latest
+        extra_args: --break-system-packages
+      become: yes
+      ignore_errors: yes
+      
+  when: glances_install_method in ['pip', 'both'] and not (pi_zero_optimized | default(false))
+
+- name: Install Glances via pip (minimal for Pi Zero)
+  pip:
+    name: glances
+    executable: pip3
+    extra_args: --user --no-cache-dir
+  become: no
+  when: glances_install_method == 'pip_minimal' and (pi_zero_optimized | default(false))
+
+- name: Check Glances binary locations
+  stat:
+    path: "{{ item }}"
+  register: glances_binaries
+  loop:
+    - /usr/local/bin/glances
+    - /usr/bin/glances
+    - /opt/glances-venv/bin/glances
+    - "/home/{{ glances_user }}/.local/bin/glances"
+
+- name: Set Glances binary path
+  set_fact:
+    glances_binary_path: "{{ item.item }}"
+  when: item.stat.exists
+  loop: "{{ glances_binaries.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Check if Glances web assets exist
+  stat:
+    path: "{{ item }}"
+  register: glances_web_assets
+  loop:
+    - /usr/share/glances/html
+    - /usr/local/share/glances/html
+    - /opt/glances-venv/share/glances/html
+  become: yes
+
+- name: Find Glances web assets directory
+  set_fact:
+    glances_web_dir: "{{ item.item }}"
+  when: item.stat.exists and item.stat.isdir
+  loop: "{{ glances_web_assets.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Display web assets location
+  debug:
+    msg: "Glances web assets found at: {{ glances_web_dir | default('NOT FOUND') }}"
+
+- name: Create Glances systemd service
+  template:
+    src: glances.service.j2
+    dest: /etc/systemd/system/{{ glances_service_name }}.service
+    mode: '0644'
+    owner: root
+    group: root
+  become: yes
+  notify:
+    - reload systemd
+    - restart glances
+
+- name: Enable and start Glances service
+  systemd:
+    name: "{{ glances_service_name }}"
+    enabled: "{{ glances_service_enabled }}"
+    state: "{{ glances_service_state }}"
+    daemon_reload: yes
+  become: yes
+
+- name: Verify Glances service status
+  systemd:
+    name: "{{ glances_service_name }}"
+  register: glances_service_status
+  become: yes
+
+- name: Display service information
+  debug:
+    msg: |
+      ========================================
+      Host: {{ inventory_hostname }}
+      IP: {{ ansible_host }}
+      ========================================
+      Glances Service: {{ glances_service_status.status.ActiveState }}
+      Enabled: {{ glances_service_status.status.UnitFileState }}
+      Installation Method: {{ glances_install_method }}
+      {% if pi_zero_optimized | default(false) %}
+      Pi Zero Optimized: YES (APT-only, lightweight)
+      {% endif %}
+      Web Interface: http://{{ ansible_host }}:{{ glances_port }}
+      ========================================
+
+- name: Wait for Glances port to be available locally
+  wait_for:
+    port: "{{ glances_port }}"
+    host: "127.0.0.1"
+    timeout: 30
+  ignore_errors: yes
+  register: port_check
+
+- name: Check if Glances web interface is responding
+  uri:
+    url: "http://{{ ansible_host }}:{{ glances_port }}"
+    method: GET
+    timeout: 10
+  delegate_to: localhost
+  become: no
+  ignore_errors: yes
+  register: web_check
+
+- name: Display port and web interface accessibility
+  debug:
+    msg: |
+      ========================================
+      {{ inventory_hostname }} Glances Status
+      ========================================
+      Local port {{ glances_port }}: {{ 'LISTENING' if port_check is succeeded else 'NOT LISTENING' }}
+      Web interface: {{ 'ACCESSIBLE' if web_check is succeeded else 'NOT ACCESSIBLE' }}
+      URL: http://{{ ansible_host }}:{{ glances_port }}
+      ========================================

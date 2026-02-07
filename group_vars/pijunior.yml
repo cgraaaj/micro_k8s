@@ -1,0 +1,39 @@
+---
+# Lightweight configuration for Pi Zero devices (pijunior group)
+# Optimized for low resource consumption
+
+# Glances configuration - Minimal pip installation for Pi Zero
+glances_install_method: "pip_minimal"  # Special minimal pip installation
+glances_web_interface: true           # Keep web interface but lightweight
+glances_service_enabled: true
+glances_service_state: started
+
+# Pi Zero optimized settings
+glances_port: 61208
+glances_user: "{{ ansible_user | default('pi') }}"
+glances_bind_address: "0.0.0.0"
+
+# Lightweight service configuration
+glances_service_args: "--time 10 --quiet --disable-plugin docker,containers,gpu"
+glances_service_description: "Glances System Monitor (Pi Zero Optimized)"
+glances_service_restart: "on-failure"
+
+# Only install essential packages
+glances_packages:
+  - python3-pip
+  - python3-psutil
+
+# Pi Zero specific optimizations
+pi_zero_optimized: true
+low_resource_mode: true
+
+# Disable resource-intensive features
+disable_docker_monitoring: true
+disable_gpu_monitoring: true
+reduced_update_frequency: true
+
+# Homepage widget configuration suggestions
+homepage_widget_config:
+  refreshInterval: 15000  # 15 seconds instead of 5
+  pointsLimit: 8         # Fewer data points
+  version: 3             # APT version is usually v3

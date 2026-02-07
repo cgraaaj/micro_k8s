@@ -1,0 +1,35 @@
+---
+# Main site playbook - orchestrates all roles
+- name: Configure Raspberry Pi Kubernetes Cluster
+  hosts: all
+  become: true
+  gather_facts: yes
+  
+  pre_tasks:
+    - name: Update package cache
+      apt:
+        update_cache: yes
+        cache_valid_time: 3600
+      tags: always
+
+  roles:
+    - { role: utilities, tags: [utilities, setup] }
+    - { role: configure_hosts, tags: [hosts, setup] }
+    - { role: micro_k8s_install, tags: [k8s, install] }
+    - { role: configure_micro_k8s, tags: [k8s, configure] }
+    - { role: glances, tags: [monitoring, glances] }
+    - { role: fan_control, tags: [hardware, fan] }
+
+  post_tasks:
+    - name: Display cluster information
+      debug:
+        msg: |
+          ========================================
+          Kubernetes Cluster Setup Complete
+          ========================================
+          Master nodes: {{ groups['masters'] | join(', ') }}
+          Worker nodes: {{ groups['workers'] | join(', ') }}
+          Monitor nodes: {{ groups['monitor'] | join(', ') }}
+          ========================================
+      run_once: true
+      tags: always

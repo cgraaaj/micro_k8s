@@ -1,0 +1,108 @@
+---
+- name: Restart K3s Masters
+  hosts: masters
+  gather_facts: no
+  serial: 1
+  tasks:
+    - name: Display restart plan
+      run_once: true
+      delegate_to: localhost
+      debug:
+        msg: |
+          ==========================================
+          K3s Cluster Restart Plan
+          ==========================================
+          1. Restart K3s server on masters (one by one)
+          2. Wait for masters to be ready
+          3. Restart K3s on workers (one by one)
+          4. Wait for workers to rejoin cluster
+          ==========================================
+
+    - name: Restart K3s server service
+      systemd:
+        name: k3s
+        state: restarted
+      become: yes
+
+    - name: Wait for K3s server to be ready
+      wait_for:
+        port: 6443
+        host: "{{ ansible_host }}"
+        delay: 5
+        timeout: 120
+
+    - name: Display master restart status
+      debug:
+        msg: "Master {{ inventory_hostname }} ({{ ansible_host }}) - K3s server restarted"
+
+    - name: Wait before next master
+      pause:
+        seconds: 15
+      when: inventory_hostname != groups['masters'][-1]
+
+- name: Restart K3s Workers
+  hosts: workers
+  gather_facts: no
+  serial: 1
+  tasks:
+    - name: Check which K3s service is running
+      shell: systemctl list-units --type=service --all | grep -E 'k3s-agent|k3s\.service' | awk '{print $1}'
+      register: k3s_service_name
+      ignore_errors: yes
+
+    - name: Restart K3s service on worker
+      systemd:
+        name: "{{ k3s_service_name.stdout | default('k3s-agent') }}"
+        state: restarted
+      become: yes
+      when: k3s_service_name.stdout != ""
+
+    - name: Wait for worker to stabilize
+      pause:
+        seconds: 10
+
+    - name: Display worker restart status
+      debug:
+        msg: "Worker {{ inventory_hostname }} ({{ ansible_host }}) - K3s restarted"
+
+    - name: Wait before next worker
+      pause:
+        seconds: 10
+      when: inventory_hostname != groups['workers'][-1]
+
+- name: Verify Cluster Status
+  hosts: masters[0]
+  gather_facts: no
+  tasks:
+    - name: Wait for cluster to stabilize
+      pause:
+        seconds: 20
+
+    - name: Check all nodes status
+      shell: kubectl get nodes
+      register: nodes_status
+      become: yes
+
+    - name: Display cluster status
+      debug:
+        msg: |
+          ==========================================
+          K3s Cluster Status After Restart
+          ==========================================
+          {{ nodes_status.stdout }}
+          ==========================================
+
+    - name: Check pods status
+      shell: kubectl get pods -A | grep -v Running | grep -v Completed || echo "All pods are running"
+      register: pods_status
+      become: yes
+
+    - name: Display pods status
+      debug:
+        msg: |
+          ==========================================
+          Non-Running Pods (if any)
+          ==========================================
+          {{ pods_status.stdout }}
+          ==========================================
+

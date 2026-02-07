@@ -1,0 +1,16 @@
+[Unit]
+Description={{ glances_service_description }}
+After={{ glances_service_after }}
+
+[Service]
+{% if pi_zero_optimized | default(false) %}
+ExecStart=/home/{{ glances_user }}/start_glances.sh
+{% else %}
+ExecStart={{ glances_binary_path | default('/opt/glances-venv/bin/glances') }} -w --bind {{ glances_bind_address }} --port {{ glances_port }} --time 2
+{% endif %}
+Restart={{ glances_service_restart }}
+User={{ glances_user }}
+WorkingDirectory=/home/{{ glances_user }}
+
+[Install]
+WantedBy=multi-user.target

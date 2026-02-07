@@ -1,0 +1,108 @@
+---
+- name: Gather Server Resources for Documentation
+  hosts: all
+  gather_facts: yes
+  tasks:
+    - name: Collect resource information
+      set_fact:
+        server_info:
+          hostname: "{{ inventory_hostname }}"
+          ip_address: "{{ ansible_host }}"
+          role: "{{ group_names | join(', ') }}"
+          cpu_cores: "{{ ansible_processor_vcpus }}"
+          cpu_model: "{% if ansible_architecture in ['aarch64', 'armv7l'] %}{{ ansible_processor | select('match', '.*Cortex.*|.*ARM.*|.*BCM.*') | first | default(ansible_architecture) }}{% else %}{{ ansible_processor[2] | default(ansible_processor | select('match', '.*Intel.*|.*AMD.*|.*Pentium.*|.*Core.*') | first | default('Unknown')) }}{% endif %}"
+          ram_total_gb: "{{ (ansible_memtotal_mb / 1024) | round(2) }}"
+          ram_free_gb: "{{ (ansible_memfree_mb / 1024) | round(2) }}"
+          disk_total_gb: "{{ (ansible_mounts | selectattr('mount', 'equalto', '/') | map(attribute='size_total') | first / 1024 / 1024 / 1024) | round(2) }}"
+          disk_available_gb: "{{ (ansible_mounts | selectattr('mount', 'equalto', '/') | map(attribute='size_available') | first / 1024 / 1024 / 1024) | round(2) }}"
+          os_distribution: "{{ ansible_distribution }}"
+          os_version: "{{ ansible_distribution_version }}"
+          kernel_version: "{{ ansible_kernel }}"
+          architecture: "{{ ansible_architecture }}"
+          uptime_days: "{{ (ansible_uptime_seconds / 86400) | round(1) }}"
+
+    - name: Display server information
+      debug:
+        msg: |
+          ==========================================
+          Server: {{ server_info.hostname }}
+          IP: {{ server_info.ip_address }}
+          Role: {{ server_info.role }}
+          ------------------------------------------
+          CPU: {{ server_info.cpu_cores }} cores ({{ server_info.cpu_model }})
+          RAM: {{ server_info.ram_total_gb }} GB ({{ server_info.ram_free_gb }} GB free)
+          Disk: {{ server_info.disk_total_gb }} GB ({{ server_info.disk_available_gb }} GB available)
+          ------------------------------------------
+          OS: {{ server_info.os_distribution }} {{ server_info.os_version }}
+          Kernel: {{ server_info.kernel_version }}
+          Architecture: {{ server_info.architecture }}
+          Uptime: {{ server_info.uptime_days }} days
+          ==========================================
+
+    - name: Add to summary
+      set_fact:
+        cacheable: yes
+        server_summary: "{{ server_info }}"
+
+- name: Generate Summary Report
+  hosts: all
+  gather_facts: no
+  run_once: true
+  become: no
+  tasks:
+    - name: Create CSV report
+      delegate_to: localhost
+      copy:
+        content: |
+          Server Name,IP Address,Role,CPU Model,CPU Cores,RAM (GB),Disk (GB),OS
+          {% for host in groups['all'] %}
+          {{ hostvars[host].server_info.hostname }},{{ hostvars[host].server_info.ip_address }},{% if 'masters' in hostvars[host].server_info.role %}Master{% elif 'workers' in hostvars[host].server_info.role %}Worker{% elif 'monitor' in hostvars[host].server_info.role %}Monitor{% elif 'supersenior' in hostvars[host].server_info.role %}Super Senior{% elif 'pijunior' in hostvars[host].server_info.role %}Pi Junior{% else %}Other{% endif %},{{ hostvars[host].server_info.cpu_model }},{{ hostvars[host].server_info.cpu_cores }},{{ hostvars[host].server_info.ram_total_gb }},{{ hostvars[host].server_info.disk_total_gb }},{{ hostvars[host].server_info.os_distribution }} {{ hostvars[host].server_info.os_version }}
+          {% endfor %}
+        dest: "/home/cgraaaj/Projects/micro_k8s/server_resources_report.csv"
+
+    - name: Create Markdown report for Notion
+      delegate_to: localhost
+      copy:
+        content: |
+          # Server Infrastructure Overview
+          
+          Generated: {{ lookup('pipe', 'date -u +"%Y-%m-%dT%H:%M:%SZ"') }}
+          
+          ## Summary
+          
+          | Server Name | IP Address | Role | CPU Cores | RAM (GB) | Disk (GB) | OS | Status |
+          |-------------|------------|------|-----------|----------|-----------|-------|--------|
+          {% for host in groups['all'] %}
+          | {{ hostvars[host].server_info.hostname }} | {{ hostvars[host].server_info.ip_address }} | {{ hostvars[host].server_info.role }} | {{ hostvars[host].server_info.cpu_cores }} | {{ hostvars[host].server_info.ram_total_gb }} | {{ hostvars[host].server_info.disk_total_gb }} | {{ hostvars[host].server_info.os_distribution }} {{ hostvars[host].server_info.os_version }} | ✅ Active |
+          {% endfor %}
+          
+          ## Detailed Information
+          
+          {% for host in groups['all'] %}
+          ### {{ hostvars[host].server_info.hostname }}
+          
+          - **IP Address**: {{ hostvars[host].server_info.ip_address }}
+          - **Role**: {{ hostvars[host].server_info.role }}
+          - **CPU**: {{ hostvars[host].server_info.cpu_cores }} cores - {{ hostvars[host].server_info.cpu_model }}
+          - **RAM**: {{ hostvars[host].server_info.ram_total_gb }} GB total ({{ hostvars[host].server_info.ram_free_gb }} GB free)
+          - **Disk**: {{ hostvars[host].server_info.disk_total_gb }} GB total ({{ hostvars[host].server_info.disk_available_gb }} GB available)
+          - **OS**: {{ hostvars[host].server_info.os_distribution }} {{ hostvars[host].server_info.os_version }}
+          - **Kernel**: {{ hostvars[host].server_info.kernel_version }}
+          - **Architecture**: {{ hostvars[host].server_info.architecture }}
+          - **Uptime**: {{ hostvars[host].server_info.uptime_days }} days
+          
+          {% endfor %}
+        dest: "/home/cgraaaj/Projects/micro_k8s/server_resources_report.md"
+
+    - name: Summary message
+      debug:
+        msg: |
+          ==========================================
+          Reports generated successfully!
+          ==========================================
+          1. CSV file: server_resources_report.csv
+             (Import this directly into Notion)
+          
+          2. Markdown file: server_resources_report.md
+             (Copy/paste into Notion for formatted view)
+          ==========================================

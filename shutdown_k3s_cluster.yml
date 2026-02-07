@@ -1,0 +1,102 @@
+---
+- name: Drain and Shutdown Worker Nodes
+  hosts: workers
+  gather_facts: no
+  serial: 1
+  tasks:
+    - name: Display shutdown plan
+      run_once: true
+      delegate_to: localhost
+      debug:
+        msg: |
+          ==========================================
+          K3s Cluster Shutdown Plan
+          ==========================================
+          1. Drain and cordon worker nodes
+          2. Stop K3s agent on workers
+          3. Stop K3s server on masters
+          4. Shutdown all nodes
+          ==========================================
+
+    - name: Get node name
+      shell: kubectl get nodes -o wide | grep {{ ansible_host }} | awk '{print $1}'
+      register: node_name
+      delegate_to: "{{ groups['masters'][0] }}"
+      ignore_errors: yes
+
+    - name: Cordon node
+      shell: kubectl cordon {{ node_name.stdout }}
+      delegate_to: "{{ groups['masters'][0] }}"
+      when: node_name.stdout != ""
+      ignore_errors: yes
+
+    - name: Drain node (evict all pods)
+      shell: kubectl drain {{ node_name.stdout }} --ignore-daemonsets --delete-emptydir-data --force --grace-period=30 --timeout=5m
+      delegate_to: "{{ groups['masters'][0] }}"
+      when: node_name.stdout != ""
+      ignore_errors: yes
+
+    - name: Wait for pods to be evicted
+      pause:
+        seconds: 10
+
+    - name: Check which K3s service is running
+      shell: systemctl list-units --type=service --all | grep -E 'k3s-agent|k3s\.service' | awk '{print $1}'
+      register: k3s_service_name
+      ignore_errors: yes
+
+    - name: Stop K3s service on worker
+      systemd:
+        name: "{{ k3s_service_name.stdout | default('k3s-agent') }}"
+        state: stopped
+      become: yes
+      when: k3s_service_name.stdout != ""
+
+    - name: Display worker shutdown status
+      debug:
+        msg: "Worker {{ inventory_hostname }} ({{ ansible_host }}) - K3s agent stopped"
+
+- name: Stop K3s on Master Nodes
+  hosts: masters
+  gather_facts: no
+  serial: 1
+  tasks:
+    - name: Stop K3s server service
+      systemd:
+        name: k3s
+        state: stopped
+      become: yes
+
+    - name: Display master shutdown status
+      debug:
+        msg: "Master {{ inventory_hostname }} ({{ ansible_host }}) - K3s server stopped"
+
+- name: Shutdown All Nodes
+  hosts: k3s
+  gather_facts: no
+  tasks:
+    - name: Confirm shutdown
+      pause:
+        prompt: "K3s services stopped. Press ENTER to shutdown all nodes, or Ctrl+C to cancel"
+      run_once: true
+      delegate_to: localhost
+
+    - name: Shutdown node
+      shell: shutdown -h now
+      become: yes
+      async: 1
+      poll: 0
+      ignore_errors: yes
+
+    - name: Display final message
+      run_once: true
+      delegate_to: localhost
+      debug:
+        msg: |
+          ==========================================
+          All K3s nodes are shutting down...
+          ==========================================
+          Workers: {{ groups['workers'] | join(', ') }}
+          Masters: {{ groups['masters'] | join(', ') }}
+          ==========================================
+

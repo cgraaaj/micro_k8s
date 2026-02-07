@@ -1,0 +1,24 @@
+---
+# Variables common to all Raspberry Pi nodes
+pi_user: "{{ ansible_user }}"
+pi_architecture: arm64
+
+# Common Pi configurations
+enable_ssh: true
+ssh_key_type: ed25519
+timezone: "UTC"
+
+# Hardware-specific settings
+gpu_mem: 16
+arm_freq: 1500
+over_voltage: 2
+
+# Common packages for all RPis
+common_packages:
+  - htop
+  - vim
+  - curl
+  - wget
+  - git
+  - python3-pip
+  - docker.io

@@ -1,0 +1,12 @@
+---
+# Variables specific to monitoring nodes
+monitoring_role: true
+glances_port: 61208
+prometheus_port: 9090
+grafana_port: 3000
+
+# Monitoring-specific services
+monitoring_services:
+  - glances
+  - prometheus
+  - grafana

@@ -22,6 +22,10 @@ k8s_worker_02: juggernaut
 worker_address_03: 192.168.1.71
 k8s_worker_03: invoker
 
+# 8GB RAM / 64GB Storage
+worker_address_04: 192.168.1.73
+k8s_worker_04: ogremagi
+
 #########################################
 # Master Node Addressess
 

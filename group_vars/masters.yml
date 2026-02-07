@@ -1,0 +1,13 @@
+---
+# Variables specific to master nodes
+k8s_role: master
+microk8s_plugins:
+  - dns
+  - dashboard
+  - storage
+  - ingress
+  - metallb
+
+# Master-specific configurations
+cluster_init: true
+join_cluster: false

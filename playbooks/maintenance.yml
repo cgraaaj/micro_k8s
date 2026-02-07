@@ -1,0 +1,48 @@
+---
+# Maintenance and utility playbook
+- name: System Maintenance Tasks
+  hosts: all
+  become: true
+  gather_facts: yes
+  
+  tasks:
+    - name: Update all packages
+      apt:
+        upgrade: dist
+        update_cache: yes
+        cache_valid_time: 3600
+      tags: [update, packages]
+      
+    - name: Clean package cache
+      apt:
+        autoclean: yes
+        autoremove: yes
+      tags: [cleanup, packages]
+      
+    - name: Check disk usage
+      shell: df -h
+      register: disk_usage
+      changed_when: false
+      tags: [check, disk]
+      
+    - name: Display disk usage
+      debug:
+        var: disk_usage.stdout_lines
+      tags: [check, disk]
+      
+    - name: Check memory usage
+      shell: free -h
+      register: memory_usage
+      changed_when: false
+      tags: [check, memory]
+      
+    - name: Display memory usage
+      debug:
+        var: memory_usage.stdout_lines
+      tags: [check, memory]
+      
+    - name: Reboot if required
+      reboot:
+        reboot_timeout: 300
+      when: ansible_reboot_required | default(false)
+      tags: [reboot]

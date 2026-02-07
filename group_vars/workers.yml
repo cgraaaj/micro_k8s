@@ -1,0 +1,9 @@
+---
+# Variables specific to worker nodes
+k8s_role: worker
+join_cluster: true
+cluster_init: false
+
+# Worker-specific configurations
+worker_labels:
+  - "node-role.kubernetes.io/worker=worker"

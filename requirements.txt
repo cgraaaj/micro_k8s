@@ -1,0 +1,13 @@
+# Python requirements for Ansible controller
+ansible>=4.0.0
+ansible-core>=2.11.0
+jmespath>=0.9.5
+netaddr>=0.8.0
+dnspython>=2.0.0
+kubernetes>=12.0.0
+PyYAML>=5.4.0
+Jinja2>=3.0.0
+
+# Optional but recommended
+yamllint>=1.26.0
+ansible-lint>=5.0.0

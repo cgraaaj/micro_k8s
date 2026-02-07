@@ -1,0 +1,22 @@
+---
+# Default variables for Glances role
+glances_port: 61208
+glances_user: "{{ ansible_user | default('pi') }}"
+glances_install_method: "both"  # apt, pip, or both (using both to ensure web assets are available)
+glances_service_enabled: true
+glances_service_state: started
+
+# Glances configuration
+glances_web_interface: true
+glances_bind_address: "0.0.0.0"
+
+# Package management
+glances_packages:
+  - glances
+  - python3-pip
+
+# Service configuration
+glances_service_name: glances
+glances_service_description: "Glances System Monitor"
+glances_service_after: "network.target"
+glances_service_restart: "on-abort"

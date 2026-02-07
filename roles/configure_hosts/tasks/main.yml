@@ -30,6 +30,15 @@
   - worker
   - ip_address
 
+# - name: Assign hosts
+- name: Assign hostname for worker 04
+  hostname:
+    name: "{{ k8s_worker_04 }}"
+  when: inventory_hostname == '192.168.1.73
+  tags:
+  - worker
+  - ip_address
+
 # Assign API Master Server Hostname
 - name: Assign hostname for K8's Master 01
   hostname:

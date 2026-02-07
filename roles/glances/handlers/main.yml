@@ -1,0 +1,23 @@
+---
+- name: reload systemd
+  systemd:
+    daemon_reload: yes
+  become: yes
+
+- name: restart glances
+  systemd:
+    name: "{{ glances_service_name }}"
+    state: restarted
+  become: yes
+
+- name: start glances
+  systemd:
+    name: "{{ glances_service_name }}"
+    state: started
+  become: yes
+
+- name: stop glances
+  systemd:
+    name: "{{ glances_service_name }}"
+    state: stopped
+  become: yes

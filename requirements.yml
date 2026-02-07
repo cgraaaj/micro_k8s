@@ -1,0 +1,14 @@
+---
+# Ansible Galaxy requirements
+collections:
+  - name: community.general
+    version: ">=3.0.0"
+  - name: ansible.posix
+    version: ">=1.0.0"
+  - name: kubernetes.core
+    version: ">=2.0.0"
+
+roles: []
+  # Add external roles here if needed
+  # - name: geerlingguy.docker
+  #   version: "4.2.4"

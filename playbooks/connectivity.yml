@@ -1,0 +1,77 @@
+---
+# Network connectivity testing playbook (refactored from check_internet.yml)
+- name: Check Network Connectivity
+  hosts: all
+  gather_facts: no
+  
+  vars:
+    connectivity_tests:
+      - name: "Google DNS"
+        host: "8.8.8.8"
+        type: "ping"
+      - name: "Cloudflare DNS"
+        host: "1.1.1.1"
+        type: "ping"
+      - name: "Google HTTP"
+        url: "https://www.google.com"
+        type: "http"
+      - name: "GitHub HTTP"
+        url: "https://github.com"
+        type: "http"
+  
+  tasks:
+    - name: Test ping connectivity
+      command: ping -c 3 -W 2 {{ item.host }}
+      register: ping_results
+      ignore_errors: yes
+      changed_when: false
+      loop: "{{ connectivity_tests | selectattr('type', 'equalto', 'ping') | list }}"
+      loop_control:
+        label: "{{ item.name }}"
+      tags: [ping, connectivity]
+      
+    - name: Test DNS resolution
+      command: nslookup google.com
+      register: dns_result
+      ignore_errors: yes
+      changed_when: false
+      tags: [dns, connectivity]
+      
+    - name: Test HTTP connectivity
+      uri:
+        url: "{{ item.url }}"
+        timeout: 10
+        validate_certs: yes
+      register: http_results
+      ignore_errors: yes
+      loop: "{{ connectivity_tests | selectattr('type', 'equalto', 'http') | list }}"
+      loop_control:
+        label: "{{ item.name }}"
+      tags: [http, connectivity]
+      
+    - name: Display comprehensive connectivity summary
+      debug:
+        msg: |
+          ========================================
+          Connectivity Report: {{ inventory_hostname }}
+          IP Address: {{ ansible_host }}
+          ========================================
+          DNS Resolution: {{ 'SUCCESS' if dns_result.rc == 0 else 'FAILED' }}
+          {% for result in ping_results.results %}
+          Ping {{ result.item.name }}: {{ 'SUCCESS' if result.rc == 0 else 'FAILED' }}
+          {% endfor %}
+          {% for result in http_results.results %}
+          HTTP {{ result.item.name }}: {{ 'SUCCESS' if result.status == 200 else 'FAILED' }}
+          {% endfor %}
+          ========================================
+      tags: [summary, connectivity]
+      
+    - name: Fail if critical connectivity issues detected
+      fail:
+        msg: "Critical connectivity issue detected on {{ inventory_hostname }}"
+      when: >
+        dns_result.rc != 0 or
+        (ping_results.results | selectattr('rc', 'ne', 0) | list | length > 0) or
+        (http_results.results | selectattr('status', 'ne', 200) | list | length > 0)
+      ignore_errors: yes
+      tags: [validation, connectivity]

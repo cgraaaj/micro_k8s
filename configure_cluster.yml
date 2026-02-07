@@ -1,16 +1,30 @@
 ---
-# Playbook that calls the created roles
-# nginx_load_balancer only runs on the inventory_hostname of the load balancer host
-# certificates only runs on the node you choose to be the CA and distribute certs from
+# Legacy playbook - Use playbooks/site.yml for full deployment
+# This file is kept for backward compatibility
 
-- name: call roles
+- name: Legacy Cluster Configuration
   hosts: all
   become: true
+  gather_facts: yes
+  
+  pre_tasks:
+    - name: Display deprecation notice
+      debug:
+        msg: |
+          ========================================
+          DEPRECATION NOTICE
+          ========================================
+          This playbook is deprecated.
+          Please use: make install
+          Or: ansible-playbook -i inventories/production/hosts.yml playbooks/site.yml --vault-password-file pass.vault
+          ========================================
+      run_once: true
+  
   roles:
-    - { role: utilities }
-    # - { role: uninstall_microk8s }
-    # - { role: configure_hosts }
-    # - { role: micro_k8s_install }
-    # - { role: configure_micro_k8s }
-    # - { role: reboot }
-    # - { role: fan_control }
+    - { role: utilities, tags: [utilities, setup] }
+    - { role: configure_hosts, tags: [hosts, setup] }
+    - { role: micro_k8s_install, tags: [k8s, install] }
+    - { role: configure_micro_k8s, tags: [k8s, configure] }
+    - { role: glances, tags: [monitoring, glances] }
+    - { role: reboot, tags: [reboot] }
+    - { role: fan_control, tags: [hardware, fan] }

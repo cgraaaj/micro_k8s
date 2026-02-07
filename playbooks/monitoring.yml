@@ -1,0 +1,31 @@
+---
+# Monitoring-focused playbook
+- name: Setup Monitoring Stack
+  hosts: all
+  become: true
+  gather_facts: yes
+  
+  roles:
+    - { role: glances, tags: [monitoring, glances] }
+    
+  post_tasks:
+    - name: Display monitoring endpoints for targeted hosts
+      debug:
+        msg: |
+          ========================================
+          Monitoring Endpoints (Installed/Updated)
+          ========================================
+          {% for host in ansible_play_hosts %}
+          {{ hostvars[host]['inventory_hostname'] }}: http://{{ hostvars[host]['ansible_host'] }}:{{ glances_port | default(61208) }}
+          {% endfor %}
+          ========================================
+      run_once: true
+      
+    - name: Display individual host endpoint
+      debug:
+        msg: |
+          ========================================
+          Host: {{ inventory_hostname }}
+          Glances Web Interface: http://{{ ansible_host }}:{{ glances_port | default(61208) }}
+          ========================================
+      when: ansible_play_hosts | length == 1

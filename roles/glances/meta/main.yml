@@ -1,0 +1,23 @@
+---
+galaxy_info:
+  author: cgraaaj
+  description: Install and configure Glances system monitor
+  company: Personal
+  license: MIT
+  min_ansible_version: 2.9
+  platforms:
+    - name: Ubuntu
+      versions:
+        - focal
+        - jammy
+    - name: Debian
+      versions:
+        - bullseye
+        - bookworm
+  galaxy_tags:
+    - monitoring
+    - glances
+    - system
+    - raspberry-pi
+
+dependencies: []

@@ -2,3 +2,24 @@ pass.vault
 /roles/certificates/files/*
 /roles/secrets/files/*
 /tmp
+*.retry
+*.log
+logs/
+/tmp/ansible_facts_cache/
+.ansible/
+*.pyc
+__pycache__/
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Generated reports
+server_resources_report.csv
+server_resources_report.md
+
+# Temporary notes
+notes
+*.bak

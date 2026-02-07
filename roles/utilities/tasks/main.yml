@@ -17,3 +17,6 @@
 - debug: 
     msg: "{{ss_temp.stdout.split('\n')}}"
   when: "'supersenior' in group_names"
+
+# NOTE: Update/upgrade tasks have been moved to playbooks/maintenance.yml
+# to avoid duplication. Run: ansible-playbook playbooks/maintenance.yml --tags update
