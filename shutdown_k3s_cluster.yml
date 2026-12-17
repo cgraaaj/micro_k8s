@@ -1,102 +1,124 @@
 ---
-- name: Drain and Shutdown Worker Nodes
-  hosts: workers
+# Graceful K3s cluster shutdown
+# Order: drain/stop workers -> longhorn -> masters -> power off
+# Run from Ansible controller with working kubectl (VIP kubeconfig).
+
+- name: Display shutdown plan
+  hosts: localhost
   gather_facts: no
-  serial: 1
   tasks:
-    - name: Display shutdown plan
-      run_once: true
-      delegate_to: localhost
+    - name: Show plan
       debug:
         msg: |
           ==========================================
           K3s Cluster Shutdown Plan
           ==========================================
-          1. Drain and cordon worker nodes
-          2. Stop K3s agent on workers
-          3. Stop K3s server on masters
-          4. Shutdown all nodes
+          API: https://{{ hostvars[groups['masters'][0]].k3s_api_vip | default(k3s_api_vip) }}:6443
+          1. Drain + stop workers
+          2. Drain + stop longhorn nodes
+          3. Stop masters
+          4. Power off all k3s nodes
+          Workers: {{ groups['workers'] | default([]) | join(', ') }}
+          Longhorn: {{ groups['longhorn'] | default([]) | join(', ') }}
+          Masters: {{ groups['masters'] | default([]) | join(', ') }}
           ==========================================
 
-    - name: Get node name
-      shell: kubectl get nodes -o wide | grep {{ ansible_host }} | awk '{print $1}'
-      register: node_name
-      delegate_to: "{{ groups['masters'][0] }}"
+- name: Drain and stop worker nodes
+  hosts: workers
+  gather_facts: no
+  serial: 1
+  vars:
+    k3s_drain_extra_args: "--ignore-daemonsets --delete-emptydir-data --force --grace-period=30 --timeout=5m --disable-eviction"
+  tasks:
+    - name: Cordon and drain node via controller kubectl
+      delegate_to: localhost
+      become: false
+      shell: |
+        kubectl cordon {{ inventory_hostname }}
+        kubectl drain {{ inventory_hostname }} {{ k3s_drain_extra_args }}
       ignore_errors: yes
 
-    - name: Cordon node
-      shell: kubectl cordon {{ node_name.stdout }}
-      delegate_to: "{{ groups['masters'][0] }}"
-      when: node_name.stdout != ""
-      ignore_errors: yes
-
-    - name: Drain node (evict all pods)
-      shell: kubectl drain {{ node_name.stdout }} --ignore-daemonsets --delete-emptydir-data --force --grace-period=30 --timeout=5m
-      delegate_to: "{{ groups['masters'][0] }}"
-      when: node_name.stdout != ""
-      ignore_errors: yes
-
-    - name: Wait for pods to be evicted
-      pause:
-        seconds: 10
-
-    - name: Check which K3s service is running
-      shell: systemctl list-units --type=service --all | grep -E 'k3s-agent|k3s\.service' | awk '{print $1}'
+    - name: Resolve K3s agent unit name
+      shell: systemctl list-units --type=service --all --no-legend | awk '/k3s-node|k3s-agent|^k3s\.service/ {print $1; exit}'
       register: k3s_service_name
+      changed_when: false
       ignore_errors: yes
 
-    - name: Stop K3s service on worker
+    - name: Stop K3s on worker
       systemd:
-        name: "{{ k3s_service_name.stdout | default('k3s-agent') }}"
+        name: "{{ k3s_service_name.stdout | default('k3s-node', true) }}"
         state: stopped
       become: yes
-      when: k3s_service_name.stdout != ""
+      when: k3s_service_name.stdout | length > 0
 
-    - name: Display worker shutdown status
+    - name: Status
       debug:
-        msg: "Worker {{ inventory_hostname }} ({{ ansible_host }}) - K3s agent stopped"
+        msg: "Worker {{ inventory_hostname }} drained and K3s stopped"
 
-- name: Stop K3s on Master Nodes
+- name: Drain and stop Longhorn nodes
+  hosts: longhorn
+  gather_facts: no
+  serial: 1
+  vars:
+    k3s_drain_extra_args: "--ignore-daemonsets --delete-emptydir-data --force --grace-period=30 --timeout=5m --disable-eviction"
+  tasks:
+    - name: Cordon and drain Longhorn node
+      delegate_to: localhost
+      become: false
+      shell: |
+        kubectl cordon {{ inventory_hostname }}
+        kubectl drain {{ inventory_hostname }} {{ k3s_drain_extra_args }}
+      ignore_errors: yes
+
+    - name: Resolve K3s agent unit name
+      shell: systemctl list-units --type=service --all --no-legend | awk '/k3s-node|k3s-agent|^k3s\.service/ {print $1; exit}'
+      register: k3s_service_name
+      changed_when: false
+      ignore_errors: yes
+
+    - name: Stop K3s on Longhorn node
+      systemd:
+        name: "{{ k3s_service_name.stdout | default('k3s-node', true) }}"
+        state: stopped
+      become: yes
+      when: k3s_service_name.stdout | length > 0
+
+- name: Stop K3s on master nodes
   hosts: masters
   gather_facts: no
   serial: 1
   tasks:
-    - name: Stop K3s server service
+    - name: Stop K3s server
       systemd:
         name: k3s
         state: stopped
       become: yes
 
-    - name: Display master shutdown status
+    - name: Status
       debug:
-        msg: "Master {{ inventory_hostname }} ({{ ansible_host }}) - K3s server stopped"
+        msg: "Master {{ inventory_hostname }} K3s stopped"
 
-- name: Shutdown All Nodes
+- name: Shutdown all K3s nodes
   hosts: k3s
   gather_facts: no
   tasks:
     - name: Confirm shutdown
       pause:
-        prompt: "K3s services stopped. Press ENTER to shutdown all nodes, or Ctrl+C to cancel"
+        prompt: "K3s services stopped. Press ENTER to power off all k3s nodes, or Ctrl+C to cancel"
       run_once: true
       delegate_to: localhost
+      become: false
 
-    - name: Shutdown node
+    - name: Power off node
       shell: shutdown -h now
       become: yes
       async: 1
       poll: 0
       ignore_errors: yes
 
-    - name: Display final message
+    - name: Final message
       run_once: true
       delegate_to: localhost
+      become: false
       debug:
-        msg: |
-          ==========================================
-          All K3s nodes are shutting down...
-          ==========================================
-          Workers: {{ groups['workers'] | join(', ') }}
-          Masters: {{ groups['masters'] | join(', ') }}
-          ==========================================
-
+        msg: "Shutdown commands sent to: {{ groups['k3s'] | join(', ') }}"

@@ -11,31 +11,40 @@
 # k8s_worker_01: k8sworker01
 
 # 8GB RAM / 64GB Storage
-worker_address_01: 192.168.1.69
+worker_address_01: 10.19.94.153
 k8s_worker_01: mirana
 
 # 8GB RAM / 64GB Storage
-worker_address_02: 192.168.1.70
+worker_address_02: 10.19.94.154
 k8s_worker_02: juggernaut
 
 # 8GB RAM / 64GB Storage
-worker_address_03: 192.168.1.71
+worker_address_03: 10.19.94.155
 k8s_worker_03: invoker
 
 # 8GB RAM / 64GB Storage
-worker_address_04: 192.168.1.73
+worker_address_04: 10.19.94.98
 k8s_worker_04: ogremagi
 
 #########################################
 # Master Node Addressess
 
 #8GB RAM / 64GB Storage
-master_address_01: 192.168.1.67
+master_address_01: 10.19.94.151
 k8s_master_01: pudge
 
 #8GB RAM / 64GB Storage
-master_address_02: 192.168.1.68
+master_address_02: 10.19.94.152
 k8s_master_02: crystalmaiden
+
+# Remote control-plane (Proxmox VM via WireGuard)
+# Cluster identity / advertise / SNAT on PVE K3sWG
+master_address_03: 10.100.100.4
+k8s_master_03: enigma
+# Remote Proxmox LAN (Ansible jump to enigma): 192.168.0.201
+
+# API VIP (kube-vip)
+k3s_api_vip: 10.19.94.251
 
 #########################################
 # Load Balancer Addressess
@@ -49,7 +58,7 @@ k8s_master_02: crystalmaiden
 # NFS/TFTP - Other Management Addressess
 
 # 8GB RAM / 64GB Storage
-# management_address_01: 192.168.1.67
+# management_address_01: 10.19.94.99
 # management_01: crystalmaiden
 
 #### End Hostnames and IP Addresses ####

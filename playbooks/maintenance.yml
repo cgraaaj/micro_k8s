@@ -1,48 +1,167 @@
 ---
-# Maintenance and utility playbook
-- name: System Maintenance Tasks
-  hosts: all
+# Maintenance playbook (safe version)
+#
+# Changes vs. the original:
+#   - k3s nodes are patched one at a time (serial: 1), never all at once.
+#   - Each k3s node is cordoned and drained before patching, then uncordoned
+#     only after it reports Ready again.
+#   - Non-k3s hosts are patched in batches, separately from the cluster.
+#   - Reboots are opt-in: pass -e maintenance_allow_reboot=true to allow them.
+#   - Any failure stops the run (max_fail_percentage: 0) and leaves the node
+#     cordoned for inspection instead of rescheduling workloads onto it.
+#
+# Usage:
+#   ansible-playbook -i inventories/staging/hosts.yml playbooks/maintenance.yml --tags update
+#   ansible-playbook -i inventories/staging/hosts.yml playbooks/maintenance.yml --tags update -e maintenance_allow_reboot=true
+
+- name: Patch k3s cluster nodes (one at a time, drained)
+  hosts: k3s
   become: true
+  serial: 1
+  max_fail_percentage: 0
   gather_facts: yes
-  
+  vars:
+    # Run kubectl from a master other than the node being patched, so a
+    # reboot of a master never removes the API we use for drain/uncordon.
+    # Falls back to the first master when there is only one.
+    kube_delegate: "{{ (groups['masters'] | reject('equalto', inventory_hostname) | list | first) | default(groups['masters'][0]) }}"
+    drain_timeout: 300s
+    ready_retries: 30
+    ready_delay: 15
+
   tasks:
+    - name: Precheck - refuse to patch if a static kube-vip pod exists
+      ansible.builtin.stat:
+        path: /var/lib/rancher/k3s/agent/pod-manifests/kube-vip.yaml
+      register: static_kubevip
+      tags: [update, packages, reboot]
+
+    - name: Fail if conflicting static kube-vip manifest is present
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }} has a static kube-vip manifest that conflicts
+          with the kube-vip DaemonSet (port 2112). Move it aside before patching.
+      when: static_kubevip.stat.exists
+      tags: [update, packages, reboot]
+
+    - name: Cordon and drain node
+      ansible.builtin.command: >-
+        kubectl drain {{ inventory_hostname }}
+        --ignore-daemonsets
+        --delete-emptydir-data
+        --timeout={{ drain_timeout }}
+      delegate_to: "{{ kube_delegate }}"
+      changed_when: true
+      tags: [update, packages]
+
     - name: Update all packages
-      apt:
+      ansible.builtin.apt:
         upgrade: dist
         update_cache: yes
         cache_valid_time: 3600
       tags: [update, packages]
-      
+
     - name: Clean package cache
-      apt:
+      ansible.builtin.apt:
         autoclean: yes
         autoremove: yes
       tags: [cleanup, packages]
-      
+
+    - name: Check whether a reboot is required
+      ansible.builtin.stat:
+        path: /var/run/reboot-required
+      register: reboot_flag
+      tags: [reboot, update]
+
+    - name: Reboot node (only if allowed and required)
+      ansible.builtin.reboot:
+        reboot_timeout: 600
+      when:
+        - reboot_flag.stat.exists
+        - maintenance_allow_reboot | default(false) | bool
+      tags: [reboot, update]
+
+    # The API can take several minutes to answer after a control-plane
+    # reboot, so retry instead of failing on the first connection refusal.
+    - name: Wait for node to become Ready (retries while API recovers)
+      ansible.builtin.command: >-
+        kubectl wait --for=condition=Ready node/{{ inventory_hostname }}
+        --timeout=60s
+      delegate_to: "{{ kube_delegate }}"
+      register: node_ready
+      changed_when: false
+      until: node_ready.rc == 0
+      retries: "{{ ready_retries }}"
+      delay: "{{ ready_delay }}"
+      tags: [update, packages, reboot]
+
+    - name: Uncordon node
+      ansible.builtin.command: kubectl uncordon {{ inventory_hostname }}
+      delegate_to: "{{ kube_delegate }}"
+      changed_when: true
+      tags: [update, packages, reboot]
+
+
+- name: Patch non-cluster hosts (in batches)
+  hosts: all:!k3s
+  become: true
+  serial: "25%"
+  max_fail_percentage: 0
+  gather_facts: yes
+
+  tasks:
+    - name: Update all packages
+      ansible.builtin.apt:
+        upgrade: dist
+        update_cache: yes
+        cache_valid_time: 3600
+      tags: [update, packages]
+
+    - name: Clean package cache
+      ansible.builtin.apt:
+        autoclean: yes
+        autoremove: yes
+      tags: [cleanup, packages]
+
+    - name: Check whether a reboot is required
+      ansible.builtin.stat:
+        path: /var/run/reboot-required
+      register: reboot_flag
+      tags: [reboot, update]
+
+    - name: Reboot host (only if allowed and required)
+      ansible.builtin.reboot:
+        reboot_timeout: 600
+      when:
+        - reboot_flag.stat.exists
+        - maintenance_allow_reboot | default(false) | bool
+      tags: [reboot, update]
+
+
+- name: Report disk and memory usage on all hosts
+  hosts: all
+  become: false
+  gather_facts: no
+
+  tasks:
     - name: Check disk usage
-      shell: df -h
+      ansible.builtin.command: df -h
       register: disk_usage
       changed_when: false
       tags: [check, disk]
-      
+
     - name: Display disk usage
-      debug:
+      ansible.builtin.debug:
         var: disk_usage.stdout_lines
       tags: [check, disk]
-      
+
     - name: Check memory usage
-      shell: free -h
+      ansible.builtin.command: free -h
       register: memory_usage
       changed_when: false
       tags: [check, memory]
-      
+
     - name: Display memory usage
-      debug:
+      ansible.builtin.debug:
         var: memory_usage.stdout_lines
       tags: [check, memory]
-      
-    - name: Reboot if required
-      reboot:
-        reboot_timeout: 300
-      when: ansible_reboot_required | default(false)
-      tags: [reboot]

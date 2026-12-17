@@ -1,0 +1,402 @@
+---
+# PBS Backup Setup Playbook
+# Migrates from rsync/NFS backup to Proxmox Backup Server
+# Idempotent and production-safe
+
+- name: Migrate to Proxmox Backup Server
+  hosts: k3s
+  become: true
+  gather_facts: yes
+
+  vars:
+    # PBS Configuration
+    pbs_repository: "rpi@pbs@10.19.94.47:nasstore"
+    pbs_backup_paths:
+      - /etc
+      - /home
+      - /var/lib/rancher
+      - /var/lib/kubelet
+    
+    # Old backup paths to clean up
+    old_backup_script: "/usr/local/bin/rpi-backup.sh"
+    old_nfs_mount: "/mnt/nas"
+    
+    # New PBS paths
+    pbs_backup_script: "/usr/local/bin/pbs-backup.sh"
+    pbs_log_file: "/var/log/rpi-backup.log"
+    pbs_credentials_file: "/etc/proxmox-backup-client/credentials"
+    
+    # Schedule: Daily at 2 AM
+    backup_schedule: "*-*-* 02:00:00"
+
+  handlers:
+    - name: Reload systemd
+      systemd:
+        daemon_reload: yes
+
+    - name: Restart pbs-backup timer
+      systemd:
+        name: pbs-backup.timer
+        state: restarted
+        enabled: yes
+
+  tasks:
+    # ==========================================
+    # PHASE 1: Clean Up Old Backup Infrastructure
+    # ==========================================
+    - name: "Phase 1: Cleanup - Display migration plan"
+      debug:
+        msg: |
+          ==========================================
+          PBS Migration Plan for {{ inventory_hostname }}
+          ==========================================
+          1. Remove old rsync backup script
+          2. Remove old cron jobs
+          3. Unmount and clean NFS
+          4. Install proxmox-backup-client
+          5. Configure PBS credentials
+          6. Deploy PBS backup script
+          7. Setup systemd timer
+          ==========================================
+
+    - name: Remove old backup cron jobs
+      cron:
+        name: "{{ item }}"
+        user: root
+        state: absent
+      loop:
+        - "NAS Backup"
+        - "NAS Backup Cleanup"
+        - "NAS Backup - {{ inventory_hostname }}"
+        - "NAS Backup Cleanup - {{ inventory_hostname }}"
+      ignore_errors: yes
+
+    - name: Check for old manual cron entries
+      shell: crontab -l 2>/dev/null | grep -v "rpi-backup.sh" | crontab - || true
+      changed_when: false
+
+    - name: Remove old backup script
+      file:
+        path: "{{ old_backup_script }}"
+        state: absent
+
+    - name: Check if NFS is mounted
+      shell: mountpoint -q {{ old_nfs_mount }} && echo "mounted" || echo "not_mounted"
+      register: nfs_mount_check
+      changed_when: false
+
+    - name: Unmount NFS if mounted
+      mount:
+        path: "{{ old_nfs_mount }}"
+        state: unmounted
+      when: nfs_mount_check.stdout == "mounted"
+
+    - name: Remove NFS entry from fstab
+      mount:
+        path: "{{ old_nfs_mount }}"
+        state: absent
+
+    - name: Remove NFS mount directory
+      file:
+        path: "{{ old_nfs_mount }}"
+        state: absent
+
+    # ==========================================
+    # PHASE 2: Install Proxmox Backup Client
+    # ==========================================
+    - name: "Phase 2: Install - Add packagecloud repository"
+      shell: |
+        if [ ! -f /etc/apt/sources.list.d/simoncaron_pbs.list ]; then
+          curl -s https://packagecloud.io/install/repositories/simoncaron/pbs/script.deb.sh | bash
+        fi
+      args:
+        creates: /etc/apt/sources.list.d/simoncaron_pbs.list
+
+    - name: Update apt cache
+      apt:
+        update_cache: yes
+        cache_valid_time: 3600
+
+    - name: Install proxmox-backup-client and dependencies
+      apt:
+        name:
+          - proxmox-backup-client
+          - qrencode
+        state: present
+      register: pbs_client_install
+
+    - name: Verify proxmox-backup-client installation
+      command: proxmox-backup-client version
+      register: pbs_version
+      changed_when: false
+
+    - name: Display PBS client version
+      debug:
+        msg: "Installed: {{ pbs_version.stdout }}"
+
+    # ==========================================
+    # PHASE 3: Configure PBS Credentials
+    # ==========================================
+    - name: Create PBS credentials directory
+      file:
+        path: /etc/proxmox-backup-client
+        state: directory
+        mode: '0700'
+        owner: root
+        group: root
+
+    - name: Deploy PBS credentials file
+      copy:
+        dest: "{{ pbs_credentials_file }}"
+        content: |
+          # Proxmox Backup Server Credentials
+          # Format: PBS_PASSWORD or PBS_FINGERPRINT
+          # 
+          # Option 1: Use API Token (recommended)
+          # PBS_API_TOKEN=rpi@pbs!backup-token=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+          #
+          # Option 2: Use password (less secure)
+          # PBS_PASSWORD=your_password_here
+          #
+          # Option 3: Set fingerprint for self-signed certs
+          # PBS_FINGERPRINT=xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx:xx
+          
+          PBS_REPOSITORY={{ pbs_repository }}
+          PBS_PASSWORD={{ pbs_password | default('CHANGE_ME_SET_IN_VAULT') }}
+        mode: '0600'
+        owner: root
+        group: root
+      no_log: true
+
+    # ==========================================
+    # PHASE 4: Deploy PBS Backup Script
+    # ==========================================
+    - name: Deploy PBS backup script
+      copy:
+        dest: "{{ pbs_backup_script }}"
+        mode: '0755'
+        owner: root
+        group: root
+        content: |
+          #!/bin/bash
+          #
+          # Proxmox Backup Server backup script
+          # Managed by Ansible - do not edit manually
+          #
+          set -euo pipefail
+
+          # Configuration
+          HOSTNAME=$(hostname)
+          LOG="{{ pbs_log_file }}"
+          CREDS_FILE="{{ pbs_credentials_file }}"
+          PBS_REPO="{{ pbs_repository }}"
+
+          # Backup paths
+          BACKUP_PATHS=(
+          {% for path in pbs_backup_paths %}
+            "{{ path }}"
+          {% endfor %}
+          )
+
+          # Logging function
+          log() {
+              echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" | tee -a "$LOG"
+          }
+
+          # Load credentials
+          if [[ -f "$CREDS_FILE" ]]; then
+              set -a
+              source "$CREDS_FILE"
+              set +a
+          else
+              log "ERROR: Credentials file not found: $CREDS_FILE"
+              exit 1
+          fi
+
+          # Export for proxmox-backup-client
+          export PBS_REPOSITORY="$PBS_REPO"
+
+          log "===== PBS Backup Started: $HOSTNAME ====="
+          log "Repository: $PBS_REPO"
+
+          # Build backup arguments
+          BACKUP_ARGS=""
+          for path in "${BACKUP_PATHS[@]}"; do
+              if [[ -d "$path" ]]; then
+                  # Create archive name from path (e.g., /etc -> etc.pxar)
+                  archive_name=$(echo "$path" | sed 's|^/||; s|/|-|g')
+                  BACKUP_ARGS="$BACKUP_ARGS ${archive_name}.pxar:$path"
+                  log "Including: $path -> ${archive_name}.pxar"
+              else
+                  log "WARNING: Path does not exist, skipping: $path"
+              fi
+          done
+
+          if [[ -z "$BACKUP_ARGS" ]]; then
+              log "ERROR: No valid backup paths found"
+              exit 1
+          fi
+
+          # Run backup
+          log "Starting proxmox-backup-client..."
+          
+          if proxmox-backup-client backup $BACKUP_ARGS \
+              --backup-id "$HOSTNAME" \
+              --repository "$PBS_REPO" \
+              2>&1 | tee -a "$LOG"; then
+              log "===== PBS Backup Completed Successfully ====="
+          else
+              log "ERROR: PBS Backup failed!"
+              exit 1
+          fi
+
+          log ""
+      register: backup_script_deploy
+
+    # ==========================================
+    # PHASE 5: Setup Systemd Service and Timer
+    # ==========================================
+    - name: Deploy systemd service file
+      copy:
+        dest: /etc/systemd/system/pbs-backup.service
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Proxmox Backup Server Backup
+          Documentation=man:proxmox-backup-client(1)
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          Type=oneshot
+          ExecStart={{ pbs_backup_script }}
+          StandardOutput=journal
+          StandardError=journal
+
+          # Security hardening
+          ProtectSystem=strict
+          ReadWritePaths={{ pbs_log_file }}
+          ReadWritePaths=/root/.cache
+          PrivateTmp=yes
+          NoNewPrivileges=no
+
+          [Install]
+          WantedBy=multi-user.target
+      notify:
+        - Reload systemd
+
+    - name: Deploy systemd timer file
+      copy:
+        dest: /etc/systemd/system/pbs-backup.timer
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Daily PBS Backup Timer
+          Documentation=man:proxmox-backup-client(1)
+
+          [Timer]
+          OnCalendar={{ backup_schedule }}
+          Persistent=true
+          RandomizedDelaySec=300
+
+          [Install]
+          WantedBy=timers.target
+      notify:
+        - Reload systemd
+        - Restart pbs-backup timer
+
+    - name: Ensure log file exists
+      file:
+        path: "{{ pbs_log_file }}"
+        state: touch
+        mode: '0644'
+        owner: root
+        group: root
+        modification_time: preserve
+        access_time: preserve
+
+    - name: Reload systemd daemon
+      systemd:
+        daemon_reload: yes
+
+    - name: Enable and start pbs-backup timer
+      systemd:
+        name: pbs-backup.timer
+        enabled: yes
+        state: started
+
+    # ==========================================
+    # PHASE 6: Verification and Status
+    # ==========================================
+    - name: Verify timer is active
+      command: systemctl is-active pbs-backup.timer
+      register: timer_status
+      changed_when: false
+      failed_when: timer_status.rc != 0
+
+    - name: Get next scheduled run
+      shell: systemctl list-timers pbs-backup.timer --no-pager | grep pbs-backup || echo "Timer scheduled"
+      register: timer_schedule
+      changed_when: false
+
+    - name: Display final status
+      debug:
+        msg: |
+          ==========================================
+          PBS Backup Configuration: {{ inventory_hostname }}
+          ==========================================
+          PBS Client:       {{ pbs_version.stdout }}
+          Repository:       {{ pbs_repository }}
+          Backup ID:        {{ inventory_hostname }}
+          Script:           {{ pbs_backup_script }}
+          Log File:         {{ pbs_log_file }}
+          ------------------------------------------
+          Timer Status:     {{ timer_status.stdout }}
+          Schedule:         Daily at 02:00 ({{ backup_schedule }})
+          ------------------------------------------
+          Backup Paths:
+          {% for path in pbs_backup_paths %}
+            - {{ path }}
+          {% endfor %}
+          ==========================================
+          
+          IMPORTANT: Update credentials in:
+          {{ pbs_credentials_file }}
+          ==========================================
+
+# ==========================================
+# Summary Play
+# ==========================================
+- name: Display Migration Summary
+  hosts: localhost
+  gather_facts: no
+
+  tasks:
+    - name: Show completion message
+      debug:
+        msg: |
+          ==========================================
+          PBS Migration Complete
+          ==========================================
+          Migrated hosts: {{ groups['k3s'] | join(', ') }}
+          
+          PBS Repository: rpi@pbs@10.19.94.47:nasstore
+          Schedule: Daily at 02:00 AM
+          
+          NEXT STEPS:
+          1. Set PBS password in group_vars/all.yml:
+             pbs_password: "your_password"
+             (Use ansible-vault to encrypt!)
+          
+          2. Or update credentials directly:
+             /etc/proxmox-backup-client/credentials
+          
+          3. Test backup manually:
+             ansible <host> -m shell -a "/usr/local/bin/pbs-backup.sh"
+          
+          4. Check timer status:
+             ansible k3s -m shell -a "systemctl status pbs-backup.timer"
+          
+          5. View backup logs:
+             ansible <host> -m shell -a "tail -50 /var/log/rpi-backup.log"
+          ==========================================

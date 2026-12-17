@@ -1,0 +1,116 @@
+---
+# Bring K3s nodes online after a full power-off
+# Order: masters -> longhorn -> workers -> uncordon
+
+- name: Wait for SSH and start masters
+  hosts: masters
+  gather_facts: no
+  serial: 1
+  tasks:
+    - name: Wait for SSH
+      wait_for_connection:
+        delay: 5
+        timeout: 600
+
+    - name: Ensure K3s server is running
+      systemd:
+        name: k3s
+        state: started
+        enabled: yes
+      become: yes
+
+    - name: Wait for API port on node
+      wait_for:
+        port: "{{ k3s_api_port | default(6443) }}"
+        host: "{{ ansible_host }}"
+        delay: 5
+        timeout: 180
+
+    - name: Pause before next master
+      pause:
+        seconds: 15
+      when: inventory_hostname != groups['masters'][-1]
+
+- name: Wait for VIP on controller
+  hosts: localhost
+  gather_facts: no
+  tasks:
+    - name: Wait for API VIP
+      wait_for:
+        host: "{{ k3s_api_vip }}"
+        port: "{{ k3s_api_port | default(6443) }}"
+        delay: 5
+        timeout: 300
+
+- name: Start Longhorn agents
+  hosts: longhorn
+  gather_facts: no
+  serial: 1
+  tasks:
+    - name: Wait for SSH
+      wait_for_connection:
+        delay: 5
+        timeout: 600
+
+    - name: Resolve K3s agent unit name
+      shell: systemctl list-units --type=service --all --no-legend | awk '/k3s-node|k3s-agent|^k3s\.service/ {print $1; exit}'
+      register: k3s_service_name
+      changed_when: false
+      ignore_errors: yes
+
+    - name: Ensure K3s agent is running
+      systemd:
+        name: "{{ k3s_service_name.stdout | default('k3s-node', true) }}"
+        state: started
+        enabled: yes
+      become: yes
+      when: k3s_service_name.stdout | length > 0
+
+- name: Start workers
+  hosts: workers
+  gather_facts: no
+  serial: 1
+  tasks:
+    - name: Wait for SSH
+      wait_for_connection:
+        delay: 5
+        timeout: 600
+
+    - name: Resolve K3s agent unit name
+      shell: systemctl list-units --type=service --all --no-legend | awk '/k3s-node|k3s-agent|^k3s\.service/ {print $1; exit}'
+      register: k3s_service_name
+      changed_when: false
+      ignore_errors: yes
+
+    - name: Ensure K3s agent is running
+      systemd:
+        name: "{{ k3s_service_name.stdout | default('k3s-node', true) }}"
+        state: started
+        enabled: yes
+      become: yes
+      when: k3s_service_name.stdout | length > 0
+
+- name: Uncordon all nodes and verify
+  hosts: localhost
+  gather_facts: no
+  tasks:
+    - name: Wait for nodes to register
+      pause:
+        seconds: 30
+
+    - name: Uncordon all k3s nodes
+      shell: |
+        for n in {{ groups['k3s'] | join(' ') }}; do
+          kubectl wait --for=condition=Ready node/"$n" --timeout=300s || true
+          kubectl uncordon "$n" || true
+        done
+      changed_when: true
+
+    - name: Show cluster nodes
+      command: kubectl get nodes -o wide
+      register: nodes_status
+      changed_when: false
+
+    - name: Display
+      debug:
+        msg: "{{ nodes_status.stdout }}"

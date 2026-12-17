@@ -1,4 +1,5 @@
 pass.vault
+vault_pass.txt
 /roles/certificates/files/*
 /roles/secrets/files/*
 /tmp
@@ -23,3 +24,9 @@ server_resources_report.md
 # Temporary notes
 notes
 *.bak
+
+# Local secrets (WG test keys, etc.)
+secrets/
+opnsense/.env
+opnsense/generated-*.env
+opnsense/generated-phase4-prod.env

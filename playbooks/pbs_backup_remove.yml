@@ -1,0 +1,70 @@
+---
+# PBS Backup Removal Playbook
+# Use this to cleanly remove PBS backup setup
+
+- name: Remove PBS Backup Configuration
+  hosts: k3s
+  become: true
+  gather_facts: yes
+
+  vars:
+    pbs_backup_script: "/usr/local/bin/pbs-backup.sh"
+    pbs_credentials_file: "/etc/proxmox-backup-client/credentials"
+    pbs_log_file: "/var/log/rpi-backup.log"
+
+  tasks:
+    - name: Stop pbs-backup timer
+      systemd:
+        name: pbs-backup.timer
+        state: stopped
+        enabled: no
+      ignore_errors: yes
+
+    - name: Remove systemd timer file
+      file:
+        path: /etc/systemd/system/pbs-backup.timer
+        state: absent
+
+    - name: Remove systemd service file
+      file:
+        path: /etc/systemd/system/pbs-backup.service
+        state: absent
+
+    - name: Reload systemd
+      systemd:
+        daemon_reload: yes
+
+    - name: Remove PBS backup script
+      file:
+        path: "{{ pbs_backup_script }}"
+        state: absent
+
+    - name: Remove PBS credentials file
+      file:
+        path: "{{ pbs_credentials_file }}"
+        state: absent
+
+    - name: Remove PBS credentials directory
+      file:
+        path: /etc/proxmox-backup-client
+        state: absent
+
+    # Optionally remove the client package
+    # - name: Remove proxmox-backup-client
+    #   apt:
+    #     name: proxmox-backup-client
+    #     state: absent
+
+    - name: Display removal status
+      debug:
+        msg: |
+          ==========================================
+          PBS Backup Removed: {{ inventory_hostname }}
+          ==========================================
+          - Systemd timer: removed
+          - Systemd service: removed
+          - Backup script: removed
+          - Credentials: removed
+          - Log file: preserved ({{ pbs_log_file }})
+          - PBS client: preserved (uncomment to remove)
+          ==========================================

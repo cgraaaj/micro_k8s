@@ -1,0 +1,24 @@
+---
+# Apply durable node-role labels for K3s workers / storage nodes
+- name: Label K3s worker and storage nodes
+  hosts: localhost
+  gather_facts: no
+  tasks:
+    - name: Label general workers
+      command: kubectl label node {{ item }} node-role.kubernetes.io/worker=worker --overwrite
+      loop: "{{ groups['workers'] | default([]) }}"
+      changed_when: true
+
+    - name: Label Longhorn storage nodes
+      command: |
+        kubectl label node {{ item }} node-role.kubernetes.io/storage=longhorn longhorn=true --overwrite
+      loop: "{{ groups['longhorn'] | default([]) }}"
+      changed_when: true
+
+    - name: Show nodes
+      command: kubectl get nodes
+      register: nodes
+      changed_when: false
+
+    - debug:
+        msg: "{{ nodes.stdout_lines }}"

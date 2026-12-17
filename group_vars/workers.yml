@@ -4,6 +4,6 @@ k8s_role: worker
 join_cluster: true
 cluster_init: false
 
-# Worker-specific configurations
+# Applied by playbooks/label_nodes.yml
 worker_labels:
   - "node-role.kubernetes.io/worker=worker"

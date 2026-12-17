@@ -1,0 +1,37 @@
+---
+# Operational helper: unseal HashiCorp Vault after node/cluster restarts
+# Requires: kubectl context with access to hashicorpvault namespace
+# Unseal keys live in secret vault-unseal-keys (VAULT_UNSEAL_KEY_1..3)
+
+- name: Unseal Vault via kubectl
+  hosts: localhost
+  gather_facts: no
+  vars:
+    vault_namespace: hashicorpvault
+    vault_pod: hashicorpvault-0
+  tasks:
+    - name: Read unseal keys
+      command: kubectl -n {{ vault_namespace }} get secret vault-unseal-keys -o jsonpath={{ item }}
+      register: key_b64
+      loop:
+        - "{.data.VAULT_UNSEAL_KEY_1}"
+        - "{.data.VAULT_UNSEAL_KEY_2}"
+        - "{.data.VAULT_UNSEAL_KEY_3}"
+      changed_when: false
+
+    - name: Decode and unseal
+      shell: |
+        KEY=$(echo '{{ item.stdout }}' | base64 -d)
+        kubectl -n {{ vault_namespace }} exec {{ vault_pod }} -- vault operator unseal "$KEY"
+      loop: "{{ key_b64.results }}"
+      register: unseal
+      changed_when: "'Sealed          false' in unseal.stdout or 'Sealed             false' in unseal.stdout or True"
+
+    - name: Show vault status
+      command: kubectl -n {{ vault_namespace }} exec {{ vault_pod }} -- vault status
+      register: status
+      failed_when: false
+      changed_when: false
+
+    - debug:
+        msg: "{{ status.stdout_lines }}"

@@ -1,0 +1,6 @@
+---
+# Longhorn dedicated storage nodes (amd64 VMs)
+k8s_role: storage
+join_cluster: true
+cluster_init: false
+ansible_user: ubuntu

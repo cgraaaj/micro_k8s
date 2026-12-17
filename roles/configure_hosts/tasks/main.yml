@@ -1,40 +1,37 @@
 ---
 # tasks file for configure_hosts
-
+# Prefer inventory_hostname (host short name) over brittle IP matching.
 
 # Assign worker nodes hostnames
 - name: Assign hostname for worker 01
   hostname:
     name: "{{ k8s_worker_01 }}"
     use: systemd
-  when: inventory_hostname == '192.168.1.69'
+  when: inventory_hostname == 'mirana' or inventory_hostname == worker_address_01
   tags:
   - worker
   - ip_address
 
-# - name: Assign hosts
 - name: Assign hostname for worker 02
   hostname:
     name: "{{ k8s_worker_02 }}"
-  when: inventory_hostname == '192.168.1.70'
+  when: inventory_hostname == 'juggernaut' or inventory_hostname == worker_address_02
   tags:
   - worker
   - ip_address
 
-# - name: Assign hosts
 - name: Assign hostname for worker 03
   hostname:
     name: "{{ k8s_worker_03 }}"
-  when: inventory_hostname == '192.168.1.71'
+  when: inventory_hostname == 'invoker' or inventory_hostname == worker_address_03
   tags:
   - worker
   - ip_address
 
-# - name: Assign hosts
 - name: Assign hostname for worker 04
   hostname:
     name: "{{ k8s_worker_04 }}"
-  when: inventory_hostname == '192.168.1.73
+  when: inventory_hostname == 'ogremagi' or inventory_hostname == worker_address_04
   tags:
   - worker
   - ip_address
@@ -43,7 +40,7 @@
 - name: Assign hostname for K8's Master 01
   hostname:
     name: "{{ k8s_master_01 }}"
-  when: inventory_hostname == '192.168.1.67'
+  when: inventory_hostname == 'pudge' or inventory_hostname == master_address_01
   tags:
   - master
   - ip_address
@@ -51,33 +48,10 @@
 - name: Assign hostname for K8's Master 02
   hostname:
     name: "{{ k8s_master_02 }}"
-  when: inventory_hostname == '192.168.1.68'
+  when: inventory_hostname == 'crystalmaiden' or inventory_hostname == master_address_02
   tags:
   - master
   - ip_address
-
-# Assign Load Balancer Hostname
-# - name: Assign hostname for Load Balancer
-#   hostname:
-#     name: "{{ k8s_balancer_01 }}"
-#   when: inventory_hostname == '192.168.50.117'
-#   tags:
-#   - load
-#   - ip_address
-
-
-# Assign NFS/TFTP Server Hostname
-# - name: Assign hostname for management
-#   hostname:
-#     name: "{{ management_01 }}"
-#   when: inventory_hostname == '192.168.1.67'
-#   tags:
-#   - management
-#   - ip_address
-
-# # Backup old remote hosts
-# - name: Move hosts to hosts.bak
-#   command: mv /etc/hosts /etc/hosts.bak
 
 # Copy /etc/hosts file
 - name: Copy /etc/hosts for worker 02
@@ -85,26 +59,28 @@
     src: hosts.j2
     dest: /etc/hosts
   vars:
-    hostname: "{{ k8s_worker_02 }}" 
-  when: inventory_hostname == '192.168.1.67'
+    hostname: "{{ k8s_worker_02 }}"
+  when: inventory_hostname == 'pudge' or inventory_hostname == master_address_01
   tags:
   - hosts
+
 - name: Copy /etc/hosts for master
   template:
     src: hosts.j2
     dest: /etc/hosts
   vars:
-    hostname: "{{ k8s_master_01 }}" 
-  when: inventory_hostname == '192.168.1.77'
+    hostname: "{{ k8s_master_01 }}"
+  when: inventory_hostname == 'crystalmaiden' or inventory_hostname == master_address_02
   tags:
   - hosts
+
 - name: Copy /etc/hosts for worker 01
   template:
     src: hosts.j2
     dest: /etc/hosts
   vars:
-    hostname: "{{ k8s_worker_01 }}" 
-  when: inventory_hostname == '192.168.1.87'
+    hostname: "{{ k8s_worker_01 }}"
+  when: inventory_hostname == 'mirana' or inventory_hostname == worker_address_01
   tags:
   - hosts
 
@@ -152,23 +128,6 @@
   tags:
     - manage_users
 
-# Change the login banner
-# - name: Change the login banner
-#   template:
-#     src: issue.j2
-#     dest: /etc/issue
-#   tags:
-#     - banner
-
-# Change SSH login banner path
-# - name: Change Banner option in /etc/ssh/sshd_config
-#   replace:
-#     path: /etc/ssh/sshd_config
-#     regexp: '#Banner none'
-#     replace: 'Banner /etc/issue'
-#   tags:
-#     - banner
-
 # Restart sshd service
 - name: Restsart sshd service
   service:
@@ -181,4 +140,3 @@
   apt:
     name: snapd
     state: present
-    
