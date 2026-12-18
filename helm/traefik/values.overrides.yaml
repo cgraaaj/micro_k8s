@@ -1,0 +1,13 @@
+# Traefik chart 38.0.2 (app v3.6.6) migration overrides.
+# Applied on top of the stored release values with --reset-values, after removing the
+# two keys the 38.x schema rejects (ports.websecure.advertisedPort and
+# providers.kubernetesGateway.labelselector). See the upgrade notes before applying.
+hub:
+  # Required by chart 38. [] = default (watch all namespaces). Hub is inactive without a token.
+  namespaces: []
+ports:
+  websecure:
+    http3:
+      # Moved from ports.websecure.advertisedPort. Drives the websecure-http3 UDP Service port
+      # (4443 on the live cluster) and the --entryPoints.websecure.http3.advertisedPort arg.
+      advertisedPort: 4443

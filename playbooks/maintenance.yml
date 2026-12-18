@@ -44,7 +44,11 @@
       when: static_kubevip.stat.exists
       tags: [update, packages, reboot]
 
-    - name: Cordon and drain node
+    # Longhorn storage nodes are NOT drained or cordoned. Their instance-manager
+    # pod never evicts, so drain stalls. A cordon also adds a NoSchedule taint
+    # that stops Longhorn from restarting that pod after a reboot. Storage is
+    # protected by replicas on the other node instead (checked below).
+    - name: Cordon and drain node (non-Longhorn nodes only)
       ansible.builtin.command: >-
         kubectl drain {{ inventory_hostname }}
         --ignore-daemonsets
@@ -52,7 +56,32 @@
         --timeout={{ drain_timeout }}
       delegate_to: "{{ kube_delegate }}"
       changed_when: true
+      when: "'longhorn' not in group_names"
       tags: [update, packages]
+
+    - name: Longhorn precheck - list volumes that are not healthy
+      ansible.builtin.shell: >-
+        kubectl -n longhorn-system get volumes.longhorn.io
+        -o custom-columns=NAME:.metadata.name,ROBUSTNESS:.status.robustness --no-headers
+        | awk '$2 != "healthy" {print $1, $2}'
+      args:
+        executable: /bin/sh
+      delegate_to: "{{ kube_delegate }}"
+      register: lh_not_healthy
+      changed_when: false
+      when: "'longhorn' in group_names"
+      tags: [update, packages, reboot]
+
+    - name: Fail if Longhorn has unhealthy volumes (override with -e longhorn_allow_degraded=true)
+      ansible.builtin.fail:
+        msg: >-
+          Not rebooting {{ inventory_hostname }}: these Longhorn volumes are not healthy:
+          {{ lh_not_healthy.stdout }}
+      when:
+        - "'longhorn' in group_names"
+        - lh_not_healthy.stdout | default('') | length > 0
+        - not (longhorn_allow_degraded | default(false) | bool)
+      tags: [update, packages, reboot]
 
     - name: Update all packages
       ansible.builtin.apt:

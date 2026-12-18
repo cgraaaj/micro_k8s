@@ -1,0 +1,36 @@
+---
+# Applies cluster-scoped manifests kept in git (manifests/**) to the k3s cluster.
+# Runs kubectl on a master so no kubeconfig ever leaves the cluster.
+#
+# Usage:
+#   ansible-playbook -i inventories/production/hosts.yml playbooks/apply_manifests.yml --check --diff
+#   ansible-playbook -i inventories/production/hosts.yml playbooks/apply_manifests.yml
+
+- name: Apply git-managed Kubernetes manifests
+  hosts: masters[0]
+  become: true
+  gather_facts: false
+
+  vars:
+    manifest_files:
+      - manifests/longhorn/storageclass-longhorn-retain.yaml
+
+  tasks:
+    - name: Copy manifests to the master
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../{{ item }}"
+        dest: "/tmp/{{ item | basename }}"
+        mode: "0600"
+      loop: "{{ manifest_files }}"
+
+    - name: Apply manifests (server-side, idempotent)
+      ansible.builtin.command: "kubectl apply --server-side --field-manager=ansible-manifests -f /tmp/{{ item | basename }}"
+      loop: "{{ manifest_files }}"
+      register: applied
+      changed_when: "'configured' in applied.stdout or 'created' in applied.stdout"
+
+    - name: Remove temporary copies
+      ansible.builtin.file:
+        path: "/tmp/{{ item | basename }}"
+        state: absent
+      loop: "{{ manifest_files }}"

@@ -1,0 +1,103 @@
+---
+# Enable kube-apiserver audit logging on k3s masters, one node at a time.
+# Metadata level only: who, what verb, which object, when, from where.
+# No request or response bodies are recorded, so ConfigMap/Secret data never reaches the log.
+#
+# Usage (one master first, then the rest):
+#   ansible-playbook -i inventories/production/hosts.yml playbooks/enable_k8s_audit.yml --limit pudge --check --diff
+#   ansible-playbook -i inventories/production/hosts.yml playbooks/enable_k8s_audit.yml --limit pudge
+#   ansible-playbook -i inventories/production/hosts.yml playbooks/enable_k8s_audit.yml --limit 'crystalmaiden,enigma'
+
+- name: Enable Kubernetes API audit logging on k3s masters
+  hosts: masters
+  become: true
+  serial: 1
+  max_fail_percentage: 0
+  vars:
+    audit_dir: /var/lib/rancher/k3s/server/logs
+    audit_policy_path: /var/lib/rancher/k3s/server/audit-policy.yaml
+    audit_log_path: "{{ audit_dir }}/audit.log"
+    k3s_config_path: /etc/rancher/k3s/config.yaml
+    audit_policy: |
+      apiVersion: audit.k8s.io/v1
+      kind: Policy
+      omitStages:
+        - RequestReceived
+      rules:
+        # Reads are noisy and not needed to find writers.
+        - level: None
+          verbs: ["get", "list", "watch"]
+        # Secrets: record who touched them, never the payload.
+        - level: Metadata
+          resources:
+            - group: ""
+              resources: ["secrets"]
+        # Every write, everywhere, metadata only.
+        - level: Metadata
+          verbs: ["create", "update", "patch", "delete", "deletecollection"]
+  tasks:
+    - name: Ensure audit log directory exists (root only)
+      ansible.builtin.file:
+        path: "{{ audit_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Write audit policy (metadata level)
+      ansible.builtin.copy:
+        dest: "{{ audit_policy_path }}"
+        content: "{{ audit_policy }}"
+        owner: root
+        group: root
+        mode: "0600"
+        validate: "python3 -c 'import yaml,sys; yaml.safe_load(open(sys.argv[1]))' %s"
+      register: policy
+
+    - name: Check whether audit flags are already in k3s config
+      ansible.builtin.command: grep -c "audit-policy-file" {{ k3s_config_path }}
+      register: audit_present
+      failed_when: false
+      changed_when: false
+
+    - name: Add audit flags to k3s config
+      ansible.builtin.blockinfile:
+        path: "{{ k3s_config_path }}"
+        marker: "# {mark} K8S AUDIT (managed by ansible)"
+        block: |
+          kube-apiserver-arg:
+            - "audit-policy-file={{ audit_policy_path }}"
+            - "audit-log-path={{ audit_log_path }}"
+            - "audit-log-maxage=14"
+            - "audit-log-maxbackup=5"
+            - "audit-log-maxsize=100"
+        validate: "python3 -c 'import yaml,sys; yaml.safe_load(open(sys.argv[1]))' %s"
+      when: audit_present.stdout | default('0') | int == 0
+      register: cfg
+
+    - name: Restart k3s to load the audit configuration
+      ansible.builtin.systemd:
+        name: k3s
+        state: restarted
+      when: policy.changed or cfg.changed
+
+    - name: Wait for the API server to report ready
+      ansible.builtin.command: kubectl get --raw /readyz
+      environment:
+        KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+      register: readyz
+      until: readyz.stdout == "ok"
+      retries: 30
+      delay: 10
+      changed_when: false
+      when: not ansible_check_mode and (policy.changed or cfg.changed)
+
+    - name: Confirm audit log is being written
+      ansible.builtin.stat:
+        path: "{{ audit_log_path }}"
+      register: audit_file
+      when: policy.changed or cfg.changed
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: audit enabled={{ audit_file.stat.exists | default(false) }}, readyz={{ readyz.stdout | default('skipped') }}"

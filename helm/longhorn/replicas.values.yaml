@@ -1,0 +1,12 @@
+# Overlay for the Longhorn release "longhorn" (namespace longhorn-system).
+#
+# Makes new volumes created from Longhorn's default StorageClass use 2 replicas.
+# The default is 1, so any new volume without its own StorageClass gets a
+# single copy and no redundancy. The stateful workloads should also reference
+# the git-managed StorageClass longhorn-retain (manifests/longhorn/).
+#
+# Do NOT apply until the chart version is reconciled: the live Longhorn is
+# v1.11.1, but Helm's record is chart 1.8.1. Applying an old chart would
+# downgrade the storage system.
+persistence:
+  defaultClassReplicaCount: 2

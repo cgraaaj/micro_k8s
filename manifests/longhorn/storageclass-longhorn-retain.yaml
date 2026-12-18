@@ -1,0 +1,19 @@
+# Longhorn StorageClass used by stateful workloads (Retain on PVC delete).
+# Source of truth for this StorageClass. Applied by playbooks/apply_manifests.yml.
+#
+# NOTE: StorageClass parameters are immutable in Kubernetes. Changing
+# numberOfReplicas later requires deleting and recreating this StorageClass,
+# which is why it lives in git and is applied, not edited by hand.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: longhorn-retain
+provisioner: driver.longhorn.io
+allowVolumeExpansion: true
+reclaimPolicy: Retain
+volumeBindingMode: Immediate
+parameters:
+  fsType: ext4
+  numberOfReplicas: "2"
+  staleReplicaTimeout: "2880"
+  fromBackup: ""

@@ -1,0 +1,25 @@
+# Overlay for the kube-prometheus-stack release "prometheus" (namespace monitoring).
+#
+# Keeps Prometheus on nodes labelled workload=monitoring. Without this in the
+# Helm values, the next `helm upgrade` removes the live affinity and Prometheus
+# can move back to the overloaded nodes.
+#
+# Apply with the release's existing values kept intact:
+#   helm upgrade prometheus prometheus-community/kube-prometheus-stack \
+#     --version 75.15.2 -n monitoring --reuse-values \
+#     -f helm/monitoring/prometheus-placement.values.yaml
+#
+# Do NOT run this without first reconciling the chart version (see the drift
+# notes in the change record). Only non-secret settings belong in this file.
+prometheus:
+  prometheusSpec:
+    nodeSelector: null
+    affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - key: workload
+                  operator: In
+                  values:
+                    - monitoring
