@@ -1,0 +1,112 @@
+---
+- name: Ensure ufw is installed
+  ansible.builtin.apt:
+    name: ufw
+    state: present
+    cache_valid_time: 3600
+
+# k3s programs its own FORWARD rules (flannel/kube-router/kube-proxy) and
+# expects net.ipv4.ip_forward traffic to flow; a DROP forward policy breaks
+# pod -> service/pod routing. Keep FORWARD ACCEPT; ufw only manages INPUT.
+- name: Set ufw default forward policy to ACCEPT (k3s owns FORWARD)
+  ansible.builtin.lineinfile:
+    path: /etc/default/ufw
+    regexp: '^DEFAULT_FORWARD_POLICY='
+    line: 'DEFAULT_FORWARD_POLICY="ACCEPT"'
+
+- name: Set ufw default input policy to DROP
+  ansible.builtin.lineinfile:
+    path: /etc/default/ufw
+    regexp: '^DEFAULT_INPUT_POLICY='
+    line: 'DEFAULT_INPUT_POLICY="DROP"'
+
+- name: Set ufw default policies (deny incoming, allow outgoing)
+  community.general.ufw:
+    direction: "{{ item.direction }}"
+    policy: "{{ item.policy }}"
+  loop:
+    - { direction: incoming, policy: deny }
+    - { direction: outgoing, policy: allow }
+
+- name: Allow SSH from admin networks
+  community.general.ufw:
+    rule: allow
+    port: "22"
+    proto: tcp
+    from_ip: "{{ item }}"
+    comment: "ssh admin"
+  loop: "{{ ufw_admin_ssh_sources }}"
+
+- name: Allow kube API (6443) from cluster nodes, pod/service CIDRs and admin clients
+  community.general.ufw:
+    rule: allow
+    port: "6443"
+    proto: tcp
+    from_ip: "{{ item }}"
+    comment: "k3s api"
+  loop: "{{ ufw_cluster_peers + ufw_cluster_cidrs + ufw_api_clients }}"
+
+- name: Allow etcd client/peer/metrics (2379-2381) from cluster peers
+  community.general.ufw:
+    rule: allow
+    port: "2379:2381"
+    proto: tcp
+    from_ip: "{{ item }}"
+    comment: "etcd"
+  loop: "{{ ufw_cluster_peers + ufw_cluster_cidrs }}"
+
+- name: Allow k3s internal TCP ports (10249-10259) from cluster peers
+  community.general.ufw:
+    rule: allow
+    port: "10249:10259"
+    proto: tcp
+    from_ip: "{{ item }}"
+    comment: "k3s internal"
+  loop: "{{ ufw_cluster_peers + ufw_cluster_cidrs }}"
+
+- name: Allow cluster-internal TCP ports from cluster peers
+  community.general.ufw:
+    rule: allow
+    port: "{{ item.0 }}"
+    proto: tcp
+    from_ip: "{{ item.1 }}"
+  loop: "{{ ufw_cluster_tcp_ports | product(ufw_cluster_peers + ufw_cluster_cidrs) | list }}"
+
+- name: Allow cluster-internal UDP ports from cluster peers
+  community.general.ufw:
+    rule: allow
+    port: "{{ item.0 }}"
+    proto: udp
+    from_ip: "{{ item.1 }}"
+  loop: "{{ ufw_cluster_udp_ports | product(ufw_cluster_peers + ufw_cluster_cidrs) | list }}"
+
+- name: Allow Glances UI (61208) only from the Glance dashboard host (WK)
+  community.general.ufw:
+    rule: allow
+    port: "61208"
+    proto: tcp
+    from_ip: "{{ item }}"
+    comment: "glances dashboard consumer"
+  loop: "{{ ufw_glances_clients }}"
+
+- name: Allow NFS / rpcbind traffic from the NAS only
+  community.general.ufw:
+    rule: allow
+    from_ip: "{{ item }}"
+    comment: "nas nfs + lockd"
+  loop: "{{ ufw_nfs_servers }}"
+
+
+- name: Allow NodePorts (30000-32767) from LAN and client networks
+  community.general.ufw:
+    rule: allow
+    port: "30000:32767"
+    proto: "{{ item.0 }}"
+    from_ip: "{{ item.1 }}"
+    comment: "k3s nodeports"
+  loop: "{{ ['tcp','udp'] | product(['10.19.94.0/24','10.67.13.0/24','10.100.100.0/28','10.136.70.0/24']) | list }}"
+
+- name: Enable ufw
+  community.general.ufw:
+    state: enabled
+    logging: low

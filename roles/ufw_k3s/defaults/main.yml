@@ -1,0 +1,59 @@
+---
+# Host firewall for the k3s Raspberry Pi nodes (pudge, crystalmaiden,
+# mirana, juggernaut, invoker).
+#
+# Goal: block LAN-wide access to cluster/host ports that have no legitimate
+# LAN consumer, while keeping k3s fully functional.
+#
+# Consumers verified 2026-12-30:
+#   - Glances 61208 (unauthenticated): only the Glance dashboard container
+#     on WK (source NAT -> 10.19.94.72)
+#   - node-exporter 9100: in-cluster Prometheus (pod on mirana, source
+#     SNAT -> cluster node IP or pod CIDR)
+#   - etcd 2379-2381, kubelet 10250, k3s 10249-10259, kube-vip 2112,
+#     MetalLB 7472/7946, flannel 8472: cluster peers only
+#   - kube API 6443: cluster peers + admin (WK, workstation)
+#   - rpcbind/lockd 111: NAS 10.19.94.47 (NFSv3 mount on masters)
+
+ufw_admin_ssh_sources:
+  - "10.19.94.0/24"     # homelab LAN (WK, admin hosts)
+  - "10.67.13.0/24"     # home LAN (workstation)
+  - "10.100.100.0/28"   # k3s WireGuard tunnel (remote site)
+  - "10.136.70.0/24"    # WG Fast
+  - "10.200.200.0/28"   # OKD WG
+  - "192.168.0.0/24"    # remote site LAN
+
+ufw_cluster_peers:
+  - "10.19.94.151"      # pudge
+  - "10.19.94.152"      # crystalmaiden
+  - "10.19.94.153"      # mirana
+  - "10.19.94.154"      # juggernaut
+  - "10.19.94.155"      # invoker
+  - "10.19.94.156"      # k3s-longhorn-01
+  - "10.19.94.157"      # k3s-longhorn-02
+  - "10.100.100.4"      # enigma (remote etcd member)
+
+ufw_cluster_cidrs:
+  - "10.42.0.0/16"      # pod network (flannel)
+  - "10.43.0.0/16"      # service CIDR
+
+# Hosts that need the kube API (kubectl, argocd CLI, scripts)
+ufw_api_clients:
+  - "10.19.94.72"       # WK (ansible + kubectl)
+  - "10.67.13.0/24"     # workstation
+
+ufw_glances_clients:
+  - "10.19.94.72"       # WK Glance dashboard container
+
+ufw_nfs_servers:
+  - "10.19.94.47"       # Synology NAS (NFSv3 + lockd callbacks)
+
+ufw_cluster_tcp_ports:
+  - "9100"              # node-exporter (Prometheus)
+  - "2112"              # kube-vip metrics
+  - "7472"              # MetalLB speaker
+  - "7946"              # MetalLB memberlist
+
+ufw_cluster_udp_ports:
+  - "7946"              # MetalLB memberlist
+  - "8472"              # flannel VXLAN

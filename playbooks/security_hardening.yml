@@ -1,0 +1,12 @@
+---
+# Host firewall hardening for the 5 k3s Raspberry Pi nodes.
+# Does NOT touch oracle/ogremagi/bloodseeker (separate plan) or enigma (remote).
+#
+# Rollout: one worker first (--limit juggernaut), verify cluster health,
+# then the rest: ansible-playbook playbooks/security_hardening.yml
+- name: Harden k3s Raspberry Pi nodes with ufw
+  hosts: pudge,crystalmaiden,mirana,juggernaut,invoker
+  become: true
+  gather_facts: false
+  roles:
+    - ufw_k3s
